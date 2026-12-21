@@ -1,7 +1,7 @@
 # Inverse model
 
-The inverse model guides peptide design by estimating amino acid preferences
-from the three-dimensional structure of a peptide–MHC–TCR complex.
+The inverse model relates the geometry of a peptide–MHC–TCR complex to
+sequence preferences at each position in the peptide.
 
 ## Usage
 

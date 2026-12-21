@@ -14,7 +14,7 @@
 
 **GRIP** (Generator for Receptor-directed Immunological Peptides) provides a suite of models for predicting antigen recognition and designing peptides *de novo*.
 
-GRIP-Energy uses a neural network to parameterize a conditional Markov random field over peptide sequences. The resulting energy landscape describes how peptide sequence influences binding to major histocompatibility complex (MHC) molecules and recognition by T cell receptors (TCRs). A complementary inverse model uses the structure of a peptide–MHC–TCR complex to guide peptide design.
+GRIP-Energy learns a receptor-conditioned energy landscape over peptide sequences. This landscape captures how sequence variation influences binding to major histocompatibility complex (MHC) molecules and recognition by T cell receptors (TCRs). A complementary inverse model guides peptide design from the structure of a peptide–MHC–TCR complex.
 
 ## Models
 
@@ -22,7 +22,7 @@ GRIP-Energy uses a neural network to parameterize a conditional Markov random fi
 | :--- | :--- |
 | [GRIP-Energy](src/grip_models/model/energy.py) | Score peptides and assess the effects of amino acid substitutions. |
 | [GRIP-CLA](src/grip_models/model/classifier.py) | Rank peptides by predicted MHC binding or TCR recognition. |
-| [Inverse model](src/grip_models/inverse.py) | Estimate amino acid preferences from a three-dimensional structure. |
+| [Inverse model](src/grip_models/inverse.py) | Assess the structural compatibility of peptide sequences with a given MHC–TCR complex. |
 
 ## Installation
 
