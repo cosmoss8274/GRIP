@@ -1,22 +1,29 @@
-# Model interfaces
-
-Each model requires its own compatible checkpoint for inference.
+# Model reference
 
 ## Sequence energy
 
-`score_record` returns `single`, `pair` and `total` energies. See the [usage guide](usage.md) for the input format, configuration and example.
+GRIP-Energy evaluates a peptide in its MHC or TCR context. The total energy combines contributions from individual positions and pairs of positions. See the [sequence scoring guide](usage.md) for the input format and Python interface.
 
 ## Classification
 
-`load_classifier` accepts a local checkpoint, its expected SHA-256 digest and a normalization profile. Use the profile and input representation associated with the checkpoint.
+GRIP-CLA ranks peptides by predicted MHC binding or TCR recognition. Use the [sequence input format](usage.md#prepare-a-record) and select the profile associated with the classifier checkpoint.
+
+```python
+from grip_models import classify_record, load_classifier
+
+
+def classification_score(record, checkpoint, digest, profile):
+    model, config = load_classifier(checkpoint, sha256=digest, profile=profile)
+    return classify_record(model, record, config)["score"]
+```
 
 | Profile | Checkpoint family |
 | --- | --- |
 | `mhc` | MHC class I or class II |
 | `tcr_legacy` | TCR |
 
-`classify_record(model, record, config)` returns a scalar `logit` and its sigmoid transform, `score`. A binary call requires a threshold validated for the task. The score alone does not establish a calibrated probability.
+Higher scores indicate stronger support for the predicted interaction. Compare scores within the same task and receptor context.
 
 ## Inverse model
 
-`inverse_logits` returns per-residue and pairwise logits over the full complex, together with the peptide mask. See [Inverse model](inverse.md) for the required structural inputs and output shapes.
+The [inverse model](inverse.md) estimates amino acid preferences at individual positions and pairs of positions from a peptide–MHC–TCR structure.

@@ -5,37 +5,47 @@
 <h3 align="center">Energy-guided <em>de novo</em> design of functional immunogenic neoantigens</h3>
 
 <p align="center">
-  <a href="https://zhanggroup.org/GRIP/">Project website</a> ·
-  <a href="docs/usage.md">Usage</a> ·
-  <a href="docs/models.md">Model interfaces</a> ·
-  <a href="docs/dependencies.md">Dependencies</a>
+  <a href="https://zhanggroup.org/GRIP/">Web server</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="docs/usage.md">User guide</a> ·
+  <a href="docs/models.md">Model reference</a> ·
+  <a href="#citation">Citation</a>
 </p>
 
-GRIP models peptide interactions with major histocompatibility complex (MHC) molecules and T-cell receptors. It combines position-specific amino acid preferences and pairwise couplings to describe how peptide sequence affects molecular recognition.
+**GRIP** (Generator for Receptor-directed Immunological Peptides) is a generative framework for predicting peptide binding to major histocompatibility complex (MHC) molecules and designing peptides for recognition by specific T cell receptors (TCRs).
+
+GRIP uses a Transformer to parameterize a conditional Markov random field over peptide sequences. The model learns position-specific amino acid preferences and pairwise couplings conditioned on the MHC and, when specified, the TCR. These terms define an energy landscape for evaluating existing peptides and guiding *de novo* design.
 
 ## Models
 
-| Model | Output |
-| --- | --- |
-| [Sequence energy](src/grip_models/model/energy.py) | Single-site, pairwise and total energies |
-| [GRIP-CLA](src/grip_models/model/classifier.py) | Interaction logit and sigmoid score |
-| [Inverse model](src/grip_models/inverse.py) | Structure-conditioned residue and residue-pair logits |
+| Model | Application |
+| :--- | :--- |
+| [GRIP-Energy](src/grip_models/model/energy.py) | Score peptide sequences and assess the effects of amino acid substitutions. |
+| [GRIP-CLA](src/grip_models/model/classifier.py) | Rank candidate peptides by predicted MHC binding or TCR recognition. |
+| [Inverse model](src/grip_models/inverse.py) | Guide peptide design from the structure of a peptide–MHC–TCR complex. |
 
-This repository provides source code, examples and tests. Trained weights are not included.
+## Installation
 
-## Getting started
-
-Use a fresh environment with Python 3.10 or later.
+GRIP requires Python 3.10 or later.
 
 ```bash
 git clone https://github.com/cosmoss8274/GRIP.git
 cd GRIP
 python -m pip install .
-python examples/core.py encode
 ```
 
-The example encodes a synthetic record and reports component lengths and the number of tensors. It runs offline without trained weights. See the [usage guide](docs/usage.md) for input formats and the [inverse model guide](docs/inverse.md) for structural inputs.
+For the inverse model, install the [additional dependencies](docs/dependencies.md#inverse-model).
+
+## Usage
+
+Use the [GRIP web server](https://zhanggroup.org/GRIP/) to rank peptides for MHC class I or class II.
+
+The guides cover [sequence scoring](docs/usage.md), [classification](docs/models.md#classification) and [structure-based design](docs/inverse.md). Local inference requires a trained checkpoint, which is not included in this repository.
+
+## Citation
+
+Chai, Y., Zhu, R., Wang, Y., Li, Y., Li, G. & Zhang, Y. Energy-guided *de novo* design of functional immunogenic neoantigens. Manuscript (2026).
 
 ## License
 
-The GRIP source code is distributed under the [MIT license](LICENSE). Third-party software and model resources are covered by their [respective licenses](docs/dependencies.md#attribution).
+GRIP is released under the [MIT license](LICENSE). [Third-party software and models](docs/dependencies.md#attribution) retain their original licenses.

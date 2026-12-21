@@ -1,11 +1,12 @@
 # Inverse model
 
-The inverse model predicts residue and residue-pair sequence preferences in a
-peptide–MHC–TCR complex for structure-conditioned peptide design.
+The inverse model guides peptide design by estimating amino acid preferences
+from the three-dimensional structure of a peptide–MHC–TCR complex.
 
 ## Usage
 
-The [structural backbone](dependencies.md#inverse-model), a matching inverse checkpoint and its expected SHA-256 digest are required. The interface accepts a prepared feature batch.
+Use the [structural model](dependencies.md#inverse-model) with a matching GRIP
+checkpoint, its expected SHA-256 digest and the structural features listed below.
 
 ```python
 from grip_models import inverse_logits, load_inverse_model
@@ -39,14 +40,9 @@ Use the following tensors on the model's device, where `B` is batch size and
 The feature pipeline sets `chain_id` to zero and encodes `chain_types` as
 0 (MHC), 1 (TCR α), 2 (TCR β) and 3 (peptide). Preserve its atom ordering and masks.
 
-## Outputs
+## Sequence preferences
 
-| Key | Shape | Meaning |
-| --- | --- | --- |
-| `logits` | `[B, L, 21]` | Residue sequence preferences |
-| `pair_logits` | `[B, L, L, 441]` | Joint residue-pair preferences |
-| `peptide_mask` | `[B, L]` | Peptide positions |
-
-Outputs span the complete complex. The amino-acid order is
-`ARNDCQEGHILKMFPSTWYVX`. The pair axis follows its 21 × 21 combinations.
-Sequence decoding is a separate step.
+The model scores amino acids at individual positions and in residue pairs.
+Use `peptide_mask` to identify the peptide positions in the complex. The
+amino acid order is `ARNDCQEGHILKMFPSTWYVX` for single positions and the
+corresponding 21 × 21 combinations for pairs.
