@@ -23,9 +23,9 @@ dependencies = [
 inverse = ["fair-esm", "ml-collections", "dm-tree"]
 
 [project.urls]
-Repository = "https://github.com/cosmoss8274/GRIP-paper"
-Documentation = "https://github.com/cosmoss8274/GRIP-paper/blob/main/docs/usage.md"
-Issues = "https://github.com/cosmoss8274/GRIP-paper/issues"
+Repository = "https://github.com/cosmoss8274/GRIP"
+Documentation = "https://github.com/cosmoss8274/GRIP/blob/main/docs/usage.md"
+Issues = "https://github.com/cosmoss8274/GRIP/issues"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

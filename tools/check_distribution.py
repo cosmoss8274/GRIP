@@ -16,6 +16,7 @@ SOURCE_FILES = (
     "pyproject.toml",
     "requirements-test.txt",
     "docs/*.md",
+    "docs/assets/grip-logo.png",
     "examples/core.py",
     "tests/**/*.py",
     "tools/*.py",

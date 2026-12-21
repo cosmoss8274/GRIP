@@ -1,21 +1,17 @@
-# GRIP
+<p align="center">
+  <img src="docs/assets/grip-logo.png" width="260" alt="GRIP">
+</p>
 
-GRIP models peptide interactions with major histocompatibility complex (MHC) molecules and T-cell receptors. This repository contains the model implementations, input encoders and tests for *Energy-guided de novo design of functional immunogenic neoantigens*.
+<h3 align="center">Energy-guided <em>de novo</em> design of functional immunogenic neoantigens</h3>
 
-[Project website](https://zhanggroup.org/GRIP/) · [Usage](docs/usage.md) · [Model interfaces](docs/models.md)
+<p align="center">
+  <a href="https://zhanggroup.org/GRIP/">Project website</a> ·
+  <a href="docs/usage.md">Usage</a> ·
+  <a href="docs/models.md">Model interfaces</a> ·
+  <a href="docs/dependencies.md">Dependencies</a>
+</p>
 
-## Getting started
-
-Use a fresh Python environment with Python 3.10 or later.
-
-```bash
-git clone https://github.com/cosmoss8274/GRIP-paper.git
-cd GRIP-paper
-python -m pip install .
-python examples/core.py encode
-```
-
-The example encodes a synthetic record and reports component lengths and the number of tensors. It runs offline after installation.
+GRIP models peptide interactions with major histocompatibility complex (MHC) molecules and T-cell receptors. It combines position-specific amino acid preferences and pairwise couplings to describe how peptide sequence affects molecular recognition.
 
 ## Models
 
@@ -25,8 +21,21 @@ The example encodes a synthetic record and reports component lengths and the num
 | [GRIP-CLA](src/grip_models/model/classifier.py) | Interaction logit and sigmoid score |
 | [Inverse model](src/grip_models/inverse.py) | Structure-conditioned residue and residue-pair logits |
 
-The repository contains source code only. Trained model weights are not included.
+This repository provides source code, examples and tests. Trained weights are not included.
+
+## Getting started
+
+Use a fresh environment with Python 3.10 or later.
+
+```bash
+git clone https://github.com/cosmoss8274/GRIP.git
+cd GRIP
+python -m pip install .
+python examples/core.py encode
+```
+
+The example encodes a synthetic record and reports component lengths and the number of tensors. It runs offline without trained weights. See the [usage guide](docs/usage.md) for input formats and the [inverse model guide](docs/inverse.md) for structural inputs.
 
 ## License
 
-GRIP is distributed under the [MIT license](LICENSE). See [Dependencies](docs/dependencies.md) for third-party software and model resources.
+The GRIP source code is distributed under the [MIT license](LICENSE). Third-party software and model resources are covered by their [respective licenses](docs/dependencies.md#attribution).
