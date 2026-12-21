@@ -3,4 +3,3 @@ include docs/*.md
 include docs/assets/grip-logo.png
 include examples/core.py
 recursive-include tests *.py
-include tools/*.py

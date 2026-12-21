@@ -71,7 +71,6 @@ Run the CPU checks from the repository root in a fresh Python 3.12 environment.
 ```bash
 python -m pip install -r requirements-test.txt build
 python -m build
-python tools/check_distribution.py
 python -m pip install --no-deps dist/*.whl
 python -m pip check
 python -I -m unittest discover -s tests/core
