@@ -14,7 +14,7 @@
 
 **GRIP** (Generator for Receptor-directed Immunological Peptides) is a generative framework for predicting peptide binding to major histocompatibility complex (MHC) molecules and designing peptides for recognition by specific T cell receptors (TCRs).
 
-GRIP models peptide sequences with a conditional Markov random field parameterized by a neural network. Given the MHC sequence and, optionally, the TCR sequence, the network predicts position-specific amino acid preferences and pairwise residue couplings. Together, these terms define an energy landscape for peptide scoring and *de novo* design.
+GRIP models peptide sequences with a conditional Markov random field parameterized by a neural network. The resulting energy landscape captures how the effect of a substitution depends on both the peptide sequence and the receptor context.
 
 ## Models
 

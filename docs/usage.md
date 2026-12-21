@@ -47,7 +47,7 @@ def peptide_energy(record_path, checkpoint, digest, config_path=None):
     return score_record(model.eval(), record, config)
 ```
 
-The result contains the single-site (`single`), pairwise (`pair`) and total (`total`) energies. Run `python examples/core.py score --help` for command-line options.
+The returned dictionary contains the peptide energy under `total`. Run `python examples/core.py score --help` for command-line options.
 
 ## Python interface
 

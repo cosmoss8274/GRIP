@@ -2,7 +2,7 @@
 
 ## Sequence energy
 
-GRIP-Energy evaluates a peptide in its MHC or TCR context. The total energy combines contributions from individual positions and pairs of positions. See the [sequence scoring guide](usage.md) for the input format and Python interface.
+GRIP-Energy scores a peptide in the context of a specified MHC or TCR. See the [sequence scoring guide](usage.md) for the input format and Python interface.
 
 ## Classification
 
@@ -26,4 +26,4 @@ Higher scores indicate stronger support for the predicted interaction. Compare s
 
 ## Inverse model
 
-The [inverse model](inverse.md) estimates amino acid preferences at individual positions and pairs of positions from a peptide–MHC–TCR structure.
+The [inverse model](inverse.md) supports peptide design from a peptide–MHC–TCR structure.

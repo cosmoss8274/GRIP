@@ -40,9 +40,5 @@ Use the following tensors on the model's device, where `B` is batch size and
 The feature pipeline sets `chain_id` to zero and encodes `chain_types` as
 0 (MHC), 1 (TCR α), 2 (TCR β) and 3 (peptide). Preserve its atom ordering and masks.
 
-## Sequence preferences
-
-The model scores amino acids at individual positions and in residue pairs.
-Use `peptide_mask` to identify the peptide positions in the complex. The
-amino acid order is `ARNDCQEGHILKMFPSTWYVX` for single positions and the
-corresponding 21 × 21 combinations for pairs.
+Use `peptide_mask` to identify peptide positions within the complex. The
+amino acid order is `ARNDCQEGHILKMFPSTWYVX`.
