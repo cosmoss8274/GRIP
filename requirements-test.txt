@@ -1,0 +1,6 @@
+# Direct dependencies used in the CPU verification environment (Python 3.12).
+torch==2.13.0
+numpy==1.26.3
+pandas==2.2.3
+einops==0.8.1
+biopython==1.89

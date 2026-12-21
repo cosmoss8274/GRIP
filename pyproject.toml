@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grip-models"
+version = "1.0.2.dev0"
+description = "GRIP models for peptide–MHC–TCR interactions"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Chai Yi"}]
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.13",
+  "numpy",
+  "pandas",
+  "einops",
+  "biopython>=1.87",
+]
+
+[project.optional-dependencies]
+inverse = ["fair-esm", "ml-collections", "dm-tree"]
+
+[project.urls]
+Repository = "https://github.com/cosmoss8274/GRIP-paper"
+Documentation = "https://github.com/cosmoss8274/GRIP-paper/blob/main/docs/usage.md"
+Issues = "https://github.com/cosmoss8274/GRIP-paper/issues"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["grip_models", "grip_models.*"]
+namespaces = false
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP008", "UP034", "B023"]

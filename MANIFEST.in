@@ -1,0 +1,5 @@
+include requirements-test.txt
+include docs/*.md
+include examples/core.py
+recursive-include tests *.py
+include tools/*.py
