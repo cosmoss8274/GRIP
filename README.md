@@ -12,17 +12,17 @@
   <a href="#citation">Citation</a>
 </p>
 
-**GRIP** (Generator for Receptor-directed Immunological Peptides) is a generative framework for predicting peptide binding to major histocompatibility complex (MHC) molecules and designing peptides for recognition by specific T cell receptors (TCRs).
+**GRIP** (Generator for Receptor-directed Immunological Peptides) provides a suite of models for predicting antigen recognition and designing peptides *de novo*.
 
-GRIP models peptide sequences with a conditional Markov random field parameterized by a neural network. The resulting energy landscape captures how the effect of a substitution depends on both the peptide sequence and the receptor context.
+GRIP-Energy uses a neural network to parameterize a conditional Markov random field over peptide sequences. The resulting energy landscape describes how peptide sequence influences binding to major histocompatibility complex (MHC) molecules and recognition by T cell receptors (TCRs). A complementary inverse model uses the structure of a peptide–MHC–TCR complex to guide peptide design.
 
 ## Models
 
 | Model | Application |
 | :--- | :--- |
-| [GRIP-Energy](src/grip_models/model/energy.py) | Score peptide sequences and assess the effects of amino acid substitutions. |
-| [GRIP-CLA](src/grip_models/model/classifier.py) | Rank candidate peptides by predicted MHC binding or TCR recognition. |
-| [Inverse model](src/grip_models/inverse.py) | Guide peptide design from the structure of a peptide–MHC–TCR complex. |
+| [GRIP-Energy](src/grip_models/model/energy.py) | Score peptides and assess the effects of amino acid substitutions. |
+| [GRIP-CLA](src/grip_models/model/classifier.py) | Rank peptides by predicted MHC binding or TCR recognition. |
+| [Inverse model](src/grip_models/inverse.py) | Estimate amino acid preferences from a three-dimensional structure. |
 
 ## Installation
 
