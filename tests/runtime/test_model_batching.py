@@ -21,7 +21,7 @@ class ModelBatchingTests(unittest.TestCase):
             torch.manual_seed(7)
             cls.models = (
                 BaseEnergyModel(cls.config).eval(),
-                ClassifierModel(cls.config, profile="mhc").eval(),
+                ClassifierModel(cls.config).eval(),
             )
 
     def collate(self, records):

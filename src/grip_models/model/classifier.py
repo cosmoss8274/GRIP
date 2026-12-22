@@ -1,4 +1,4 @@
-"""Sequence-based classification with energy and residue features."""
+"""Energy-guided binary binding classifier (GRIP-CLA)."""
 
 import torch
 from torch import nn
@@ -7,22 +7,18 @@ from .energy import BaseEnergyModel
 
 
 class EnergyNormalization(nn.Module):
-    """Normalize single-site and pair energies by peptide length."""
-
-    def __init__(self):
-        super().__init__()
-        # Reserved parameter in classifier checkpoints.
-        self.dummy = nn.Parameter(torch.zeros(1))
+    """Normalize single-site and off-diagonal pairwise Potts energies by site/pair counts."""
 
     def forward(self, energies, batch):
-        lengths = batch["epitope_lengths"].float()
+        lengths = batch["epitope_lengths"].to(dtype=energies["single"].dtype)
+        num_pairs = (lengths * (lengths - 1.0) / 2.0).clamp(min=1.0)
         single = energies["single"] / lengths
-        pair = energies["pair"] / (lengths * lengths)
+        pair = energies["pair"] / num_pairs
         return {"single": single, "pair": pair, "total": single + pair}
 
 
 class ClassificationHead(nn.Module):
-    """Classification head for 465 energy and residue features."""
+    """Classification MLP over normalized energies, site fields and off-diagonal pair couplings."""
 
     def __init__(self):
         super().__init__()
@@ -40,34 +36,35 @@ class ClassificationHead(nn.Module):
     def forward(self, energies, seq_logits, pair_logits):
         if seq_logits.ndim == 4:
             seq_logits = seq_logits.squeeze(1)
+        batch_size, length, _ = seq_logits.shape
         energy_features = torch.stack(
             [energies["single"], energies["pair"], energies["total"]], dim=-1
         )
         sequence_features = seq_logits.mean(dim=1)
-        if pair_logits.shape[-1] == 441:
-            pair_features = pair_logits.mean(dim=(1, 2))
+        if pair_logits.ndim == 5:
+            pair_flat = pair_logits.reshape(batch_size, length, length, 441)
         else:
-            pair_features = pair_logits.view(seq_logits.shape[0], -1, 441).mean(dim=1)
+            pair_flat = pair_logits
+        if length >= 2:
+            off_diag = ~torch.eye(length, device=pair_flat.device, dtype=torch.bool)
+            pair_features = pair_flat[:, off_diag, :].mean(dim=1)
+        else:
+            pair_features = pair_flat.new_zeros((batch_size, 441))
         features = torch.cat([energy_features, sequence_features, pair_features], dim=-1)
         return self.classifier(self.dropout(features)).squeeze(-1)
 
 
 class ClassifierModel(BaseEnergyModel):
-    """GRIP-CLA with MHC or legacy TCR energy normalization."""
+    """GRIP-CLA: energy-guided binary binding classifier fine-tuned from GRIP-Energy."""
 
-    def __init__(self, config, *, profile):
-        if profile not in ("mhc", "tcr_legacy"):
-            raise ValueError("profile must be 'mhc' or 'tcr_legacy'")
+    def __init__(self, config):
         super().__init__(config)
-        self.profile = profile
         self.energy_head = EnergyNormalization()
         self.classification_head = ClassificationHead()
 
     def forward(self, batch):
         outputs = super().forward(batch, compute_loss=False, compute_energy=True)
         normalized = self.energy_head(outputs["energies"], batch)
-        if self.profile == "tcr_legacy":
-            normalized = self.energy_head(normalized, batch)
         logit = self.classification_head(
             normalized, outputs["seqhead_pred"], outputs["pairhead_pred"]
         )

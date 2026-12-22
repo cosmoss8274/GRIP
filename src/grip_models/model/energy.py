@@ -1,4 +1,4 @@
-"""Core sequence energy network."""
+"""Core receptor-conditioned Potts MRF neural energy network."""
 
 import math
 
@@ -8,41 +8,41 @@ from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
 from .evoformer import Evoformer
-from .heads import HeaderBuilder
+from .heads import HeaderBuilder, canonicalize_pair_couplings
 
 
 class BaseEnergyModel(nn.Module):
-    """Receptor-conditioned sequence energy model (supports configurable Evoformer depth)."""
+    """Receptor-conditioned Potts MRF sequence energy model (Methods, Eqs. 1-8)."""
 
     def __init__(self, config):
         super().__init__()
         self.use_checkpoint = True
         e = config.model.embeddings
-        self.heads = HeaderBuilder.build(config, seq_channel=128, pair_channel=64, parent=self)
-        self.loss_head = self.heads.get("losshead", None)
         self.seq_channel = e.seq_channel
         self.pair_channel = e.pair_channel
         self.n_channels_seq = e.seq_info_dim
-        self.tf_dim = e.tf_dim
-        self.relpos_k = 32
+        self.relpos_k = getattr(e, "max_relative_feature", 32)
+        self.heads = HeaderBuilder.build(
+            config,
+            seq_channel=self.seq_channel,
+            pair_channel=self.pair_channel,
+            parent=self,
+        )
+        self.loss_head = self.heads.get("losshead", None)
         self.linear_single_projection = nn.Linear(self.seq_channel, self.seq_channel)
         self.linear_pair_projection = nn.Linear(self.pair_channel, self.pair_channel)
         self.evmodel = Evoformer(
             self.seq_channel,
             self.pair_channel,
             num_layers=getattr(config.model, "num_layers", 4),
+            use_triangle_attention=getattr(config.model, "use_triangle_attention", False),
         )
         self.num_frequencies = self.seq_channel // 2
         self.linear_abs_pos = nn.Linear(self.seq_channel, self.seq_channel)
         self.num_types = 7
         self.type_embedding = nn.Embedding(self.num_types, self.seq_channel)
         self.pair_type_embedding = nn.Embedding(self.num_types * self.num_types, self.pair_channel)
-        # Retained for strict state-dict compatibility with trained GRIP checkpoints.
-        self.linear_mhc_z_i = nn.Linear(self.n_channels_seq, self.pair_channel)
-        self.linear_mhc_z_j = nn.Linear(self.n_channels_seq, self.pair_channel)
         self.linear_mhc_m = nn.Linear(self.n_channels_seq, self.seq_channel)
-        self.linear_tcr_z_i = nn.Linear(self.n_channels_seq, self.pair_channel)
-        self.linear_tcr_z_j = nn.Linear(self.n_channels_seq, self.pair_channel)
         self.linear_tcr_m = nn.Linear(self.n_channels_seq, self.seq_channel)
         self.linear_combined_z_i = nn.Linear(self.n_channels_seq, self.pair_channel)
         self.linear_combined_z_j = nn.Linear(self.n_channels_seq, self.pair_channel)
@@ -53,7 +53,7 @@ class BaseEnergyModel(nn.Module):
         return x.add_(y) if inplace else x + y
 
     def get_sinusoidal_pos_encoding(self, positions):
-        """Generate sinusoidal position encoding for sequences."""
+        """Generate sinusoidal positional encodings for sequence residues."""
         if len(positions.shape) == 1:
             positions = positions.unsqueeze(0)
         dtype = self.linear_abs_pos.weight.dtype
@@ -69,7 +69,7 @@ class BaseEnergyModel(nn.Module):
         return self.linear_abs_pos(pos_enc)
 
     def relpos(self, ri: torch.Tensor, start_idx: int, end_idx: int):
-        """Embed relative positions within the segment ``ri[..., start_idx:end_idx]``."""
+        """Embed intra-component relative positions clipped to [-relpos_k, +relpos_k]."""
         segment_ri = ri[..., start_idx:end_idx]
         pos_i = segment_ri.unsqueeze(-1)
         pos_j = segment_ri.unsqueeze(-2)
@@ -81,8 +81,7 @@ class BaseEnergyModel(nn.Module):
         d = F.one_hot(d, num_classes=2 * self.relpos_k + 1).to(
             dtype=self.linear_relpos.weight.dtype
         )
-        pos_emb = self.linear_relpos(d)
-        return pos_emb
+        return self.linear_relpos(d)
 
     def _create_pair_type_embeddings(self, type_tensor):
         """Embed ordered pairs of sequence-component types."""
@@ -93,7 +92,7 @@ class BaseEnergyModel(nn.Module):
         return self.pair_type_embedding(pair_type_idx)
 
     def _run_evoformer(self, single, pair):
-        """Run the Evoformer with optional activation checkpointing."""
+        """Run the Evoformer stack with optional activation checkpointing."""
 
         def evoformer_function(s, p):
             return self.evmodel(s, p)
@@ -106,52 +105,50 @@ class BaseEnergyModel(nn.Module):
                 preserve_rng_state=False,
                 use_reentrant=False,
             )
-        else:
-            return self.evmodel(single, pair)
+        return self.evmodel(single, pair)
 
-    def calculate_energies(self, headers, representations, batch):
-        """Compute single-site and joint residue-pair energies.
+    @staticmethod
+    def calculate_energies(headers, representations, batch):
+        """Compute exact conditional Potts MRF energies (Methods, Eqs. 4-7).
 
-        E_single = -sum_i log p_i(x_i).
-        E_pair = -1/2 sum_ij log p_ij(x_i, x_j), including diagonal terms."""
+        E_single(x | s) = -sum_{i=1}^L h_i(x_i | s_i)
+        E_pair(x | z)   = -sum_{1 <= i < j <= L} e_ij(x_i, x_j | z_ij)
+        E_total(x | s, z) = E_single(x | s) + E_pair(x | z),
+
+        with symmetric couplings e_ij(a, b) = e_ji(b, a) and zero self-couplings
+        e_ii(a, b) = 0, so lower energy strictly corresponds to higher Boltzmann
+        probability P(X = x | s, z) = exp(-E_total(x | s, z)) / Z(s, z).
+        """
         seq_logits = headers["seqhead"]["logits"]
         pair_logits = headers["pairhead"]["logits"]
         labels = batch["aatype"]
         if seq_logits.ndim == 4:
             seq_logits = seq_logits.squeeze(1)
+        if seq_logits.ndim != 3:
+            raise ValueError("Sequence logits must have shape [B, L, A] or [B, 1, L, A].")
         batch_size, length, n_classes = seq_logits.shape
         if length == 0 or labels.shape != (batch_size, length):
             raise ValueError("Sequence logits and labels must describe the same nonempty peptide.")
-        if pair_logits.shape not in (
-            (batch_size, length, length, n_classes * n_classes),
-            (batch_size, length, length, n_classes, n_classes),
-        ):
+
+        couplings = canonicalize_pair_couplings(pair_logits, n_classes)
+        if couplings.shape[0] != batch_size or couplings.shape[1] != length:
             raise ValueError(
                 "Pair logits must match both peptide site axes and the residue alphabet."
             )
 
-        log_probs = F.log_softmax(seq_logits, dim=-1)
-        single = -torch.gather(log_probs, -1, labels.unsqueeze(-1)).squeeze(-1)
-        single_energy = single.sum(-1)
-        pair_log_probs = F.log_softmax(pair_logits.view(-1, n_classes * n_classes), dim=-1).view(
-            batch_size, length, length, n_classes, n_classes
-        )
-        labels_i = labels.view(batch_size, length, 1, 1, 1)
-        labels_j = labels.view(batch_size, 1, length, 1, 1)
-        pair = (
-            -torch.gather(
-                torch.gather(
-                    pair_log_probs,
-                    3,
-                    labels_i.expand(-1, -1, length, 1, n_classes),
-                ),
-                4,
-                labels_j.expand(-1, length, -1, 1, 1),
-            )
+        idx = labels.long()
+        single_fields = torch.gather(seq_logits, dim=-1, index=idx.unsqueeze(-1)).squeeze(-1)
+        single_energy = -single_fields.sum(dim=-1)
+
+        idx_i = idx.view(batch_size, length, 1, 1, 1).expand(-1, -1, length, 1, n_classes)
+        idx_j = idx.view(batch_size, 1, length, 1, 1).expand(-1, length, -1, 1, 1)
+        pair_couplings = (
+            torch.gather(torch.gather(couplings, dim=3, index=idx_i), dim=4, index=idx_j)
             .squeeze(-1)
             .squeeze(-1)
         )
-        pair_energy = pair.sum((-2, -1)) / 2
+        # Because couplings are symmetric with zero diagonal, 0.5 * sum_{i,j} == sum_{i < j}.
+        pair_energy = -0.5 * pair_couplings.sum(dim=(-2, -1))
         return {
             "single": single_energy,
             "pair": pair_energy,
@@ -190,7 +187,7 @@ class BaseEnergyModel(nn.Module):
             epitope_lengths == epitope_lengths[0]
         ):
             raise ValueError("A model batch must contain peptides of the same length.")
-        epitope_len = epitope_lengths[0]
+        epitope_len = int(epitope_lengths[0].item())
         device = mhc_encoded.device
         mhc_type = torch.zeros((batch_size, mhc_len), device=device)
         l_v_type = torch.ones((batch_size, l_v_len), device=device)
@@ -230,6 +227,7 @@ class BaseEnergyModel(nn.Module):
             h_j_type_emb = self.type_embedding(h_j_type.long())
             h_j_pos_enc = self.get_sinusoidal_pos_encoding(batch["h_j_ri"])
             h_j_single = self.linear_tcr_m(h_j_encoded) + h_j_type_emb + h_j_pos_enc
+        # Peptide residues are masked at input (Eq. 2: chain-type + positional encodings only).
         epitope_type_emb = self.type_embedding(epitope_type.long())
         epitope_pos_enc = self.get_sinusoidal_pos_encoding(batch["epitope_ri"])
         epitope_single = epitope_type_emb + epitope_pos_enc

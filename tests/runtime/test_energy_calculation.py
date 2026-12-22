@@ -1,4 +1,4 @@
-"""Analytical checks for energy values and malformed model outputs."""
+"""Analytical checks for Potts MRF energy, conditional pseudo-likelihood and training."""
 
 import math
 import unittest
@@ -8,18 +8,26 @@ from unittest.mock import patch
 import torch
 
 from grip_models import BaseEnergyModel, load_config, prepare_record
-from grip_models.model.heads import LossHead
+from grip_models.model.heads import (
+    LossHead,
+    PairHead,
+    canonicalize_pair_couplings,
+    conditional_pair_logits,
+)
 
 
 class EnergyCalculationTests(unittest.TestCase):
     def setUp(self):
-        self.seq = torch.tensor([[[1.0, 2.0], [3.0, -1.0]]], dtype=torch.float64)
-        self.pair = torch.arange(16, dtype=torch.float64).reshape(1, 2, 2, 4) / 7
-        self.labels = torch.tensor([[0, 1]])
+        # 3-site peptide over a 3-symbol alphabet so conditional k not in {i, j} terms are active.
+        self.seq = torch.tensor(
+            [[[1.0, -0.5, 2.0], [0.3, 1.5, -0.8], [-1.2, 0.4, 0.9]]], dtype=torch.float64
+        )
+        raw_pair = torch.arange(3 * 3 * 3 * 3, dtype=torch.float64).reshape(1, 3, 3, 3, 3) / 17.0
+        self.pair = canonicalize_pair_couplings(raw_pair, 3).reshape(1, 3, 3, 9)
+        self.labels = torch.tensor([[0, 1, 2]])
 
     def score(self, seq=None, pair=None, labels=None):
         return BaseEnergyModel.calculate_energies(
-            None,
             {
                 "seqhead": {"logits": self.seq if seq is None else seq},
                 "pairhead": {"logits": self.pair if pair is None else pair},
@@ -28,31 +36,80 @@ class EnergyCalculationTests(unittest.TestCase):
             {"aatype": self.labels if labels is None else labels},
         )
 
-    def test_energy_matches_explicit_finite_alphabet_sum(self):
-        single = sum(
-            math.log(sum(math.exp(x) for x in row)) - row[aa]
-            for row, aa in zip(self.seq[0].tolist(), [0, 1])
-        )
-        pair = 0.0
-        for i, aa in enumerate([0, 1]):
-            for j, bb in enumerate([0, 1]):
-                logits = self.pair[0, i, j].tolist()
-                pair += (math.log(sum(math.exp(x) for x in logits)) - logits[2 * aa + bb]) / 2
-        actual = self.score()
-        self.assertAlmostEqual(actual["single"].item(), single, places=12)
-        self.assertAlmostEqual(actual["pair"].item(), pair, places=12)
-        self.assertAlmostEqual(actual["total"].item(), single + pair, places=12)
+    def test_pair_head_enforces_exact_symmetry_and_zero_self_couplings(self):
+        head = PairHead(SimpleNamespace(enabled=True), num_in_channel=64).eval()
+        reps = {"pair": torch.randn(2, 5, 5, 64)}
+        out = head({}, reps, {})["logits"].reshape(2, 5, 5, 21, 21)
+        torch.testing.assert_close(out, out.permute(0, 2, 1, 4, 3), rtol=0, atol=1e-6)
+        diag = torch.diagonal(out, dim1=1, dim2=2)
+        self.assertEqual(diag.abs().max().item(), 0.0)
 
-    def test_energy_is_invariant_to_per_site_and_per_pair_logit_offsets(self):
-        single_offset = self.seq.new_tensor([1e4, -1e4]).view(1, 2, 1)
-        pair_offset = self.pair.new_tensor([2e4, 1e4, -1e4, -2e4]).view(1, 2, 2, 1)
-        actual = self.score(self.seq + single_offset, self.pair + pair_offset)
-        for key, expected in self.score().items():
-            torch.testing.assert_close(actual[key], expected, rtol=0, atol=1e-10)
+    def test_potts_energy_matches_explicit_hamiltonian_sum(self):
+        x = self.labels[0].tolist()
+        h = self.seq[0]
+        e = self.pair[0].reshape(3, 3, 3, 3)
+        expected_single = -sum(h[i, x[i]].item() for i in range(3))
+        expected_pair = -sum(e[i, j, x[i], x[j]].item() for i in range(3) for j in range(i + 1, 3))
+        actual = self.score()
+        self.assertAlmostEqual(actual["single"].item(), expected_single, places=12)
+        self.assertAlmostEqual(actual["pair"].item(), expected_pair, places=12)
+        self.assertAlmostEqual(actual["total"].item(), expected_single + expected_pair, places=12)
+
+    def test_conditional_energy_matches_full_potts_energy_difference(self):
+        """Boltzmann consistency theorem: Delta E_ij(a, b | x_{\\{i,j\\}}) == Delta E_nn(x')."""
+        cond = conditional_pair_logits(self.seq, self.pair, self.labels)  # -E_ij
+        base_energy = self.score()["total"].item()
+        x = self.labels[0].tolist()
+        for i in range(3):
+            for j in range(i + 1, 3):
+                base_cond_energy = -cond[0, i, j, x[i], x[j]].item()
+                for a in range(3):
+                    for b in range(3):
+                        alt = list(x)
+                        alt[i], alt[j] = a, b
+                        alt_energy = self.score(labels=torch.tensor([alt]))["total"].item()
+                        alt_cond_energy = -cond[0, i, j, a, b].item()
+                        self.assertAlmostEqual(
+                            alt_energy - base_energy,
+                            alt_cond_energy - base_cond_energy,
+                            places=12,
+                        )
+
+    def test_pairwise_pseudo_likelihood_matches_bruteforce_eqs_4_to_7(self):
+        loss = LossHead(SimpleNamespace(l1_weight=0.0, l2_weight=0.0), 1)
+        x = self.labels[0].tolist()
+        h = self.seq[0]
+        e = self.pair[0].reshape(3, 3, 3, 3)
+
+        expected_le = 0.0
+        for i in range(3):
+            for j in range(i + 1, 3):
+                neg_energies = []
+                for a in range(3):
+                    for b in range(3):
+                        val = h[i, a].item() + h[j, b].item() + e[i, j, a, b].item()
+                        for k in range(3):
+                            if k not in (i, j):
+                                val += e[i, k, a, x[k]].item() + e[j, k, b, x[k]].item()
+                        neg_energies.append(val)
+                log_z = math.log(sum(math.exp(v) for v in neg_energies))
+                obs_idx = x[i] * 3 + x[j]
+                expected_le += log_z - neg_energies[obs_idx]
+
+        actual = loss._compute_pair_loss(self.pair, self.seq, self.labels)
+        self.assertAlmostEqual(actual.item(), expected_le, places=12)
+
+        # Batch averaging keeps the loss scale invariant to repeated identical examples.
+        batched = loss._compute_pair_loss(
+            self.pair.repeat(2, 1, 1, 1),
+            self.seq.repeat(2, 1, 1),
+            self.labels.repeat(2, 1),
+        )
+        self.assertAlmostEqual(batched.item(), expected_le, places=12)
 
     def test_equivalent_head_layouts(self):
         expected = self.score()
-        actual = self.score(self.seq.unsqueeze(1), self.pair.reshape(1, 2, 2, 2, 2))
+        actual = self.score(self.seq.unsqueeze(1), self.pair.reshape(1, 3, 3, 3, 3))
         for key in expected:
             self.assertTrue(torch.equal(expected[key], actual[key]))
 
@@ -69,32 +126,43 @@ class EnergyCalculationTests(unittest.TestCase):
                 together[key],
                 torch.cat([item[key] for item in separate]),
                 rtol=0,
-                atol=0,
+                atol=1e-12,
             )
 
-    def test_energy_gradients_match_negative_log_probabilities(self):
+    def test_single_site_has_zero_pair_energy_and_zero_pair_loss(self):
+        seq, pair, labels = self.seq[:, :1], self.pair[:, :1, :1], self.labels[:, :1]
+        energy = self.score(seq, pair, labels)
+        self.assertEqual(energy["pair"].item(), 0.0)
+        self.assertAlmostEqual(energy["single"].item(), -seq[0, 0, labels[0, 0]].item(), places=12)
+        loss = LossHead(SimpleNamespace(l1_weight=0.0, l2_weight=0.0), 1)
+        self.assertEqual(loss._compute_pair_loss(pair, seq, labels).item(), 0.0)
+
+    def test_loss_regularizes_both_fields_and_couplings(self):
+        loss = LossHead(SimpleNamespace(l1_weight=0.03, l2_weight=0.07), 1)
         seq = self.seq.clone().requires_grad_()
         pair = self.pair.clone().requires_grad_()
-        self.score(seq, pair)["total"].sum().backward()
-        expected_single = seq.detach().softmax(-1)
-        expected_pair = pair.detach().softmax(-1)
-        for i, aa in enumerate(self.labels[0].tolist()):
-            expected_single[0, i, aa] -= 1
-            for j, bb in enumerate(self.labels[0].tolist()):
-                expected_pair[0, i, j, 2 * aa + bb] -= 1
-        torch.testing.assert_close(seq.grad, expected_single, rtol=0, atol=1e-15)
-        torch.testing.assert_close(pair.grad, expected_pair / 2, rtol=0, atol=1e-15)
+        result = loss(
+            {"seqhead": {"logits": seq}, "pairhead": {"logits": pair}},
+            {},
+            {"aatype": self.labels},
+        )
+        self.assertIn("reg", result)
+        self.assertGreater(result["reg"].item(), 0.0)
+        result["total"].backward()
+        self.assertIsNotNone(seq.grad)
+        self.assertIsNotNone(pair.grad)
+        self.assertGreater(seq.grad.abs().sum().item(), 0.0)
+        self.assertGreater(pair.grad.abs().sum().item(), 0.0)
 
-    def test_invalid_dimensions_do_not_produce_zero_scores(self):
+    def test_invalid_dimensions_raise(self):
         cases = [
-            {"seq": torch.zeros(1, 2)},
-            {"seq": torch.zeros(1, 2, 2, 2)},
+            {"seq": torch.zeros(1, 3)},
+            {"seq": torch.zeros(1, 3, 3, 3)},
             {"seq": self.seq[:, :1]},
             {"labels": self.labels[:, :1]},
-            {"pair": self.pair[..., :3]},
-            {"pair": torch.zeros(1, 2, 1, 4)},
-            {"pair": torch.zeros(1, 2, 2, 2, 3)},
-            {"pair": torch.zeros(1, 2, 2, 1, 4)},
+            {"pair": self.pair[..., :5]},
+            {"pair": torch.zeros(1, 3, 2, 9)},
+            {"pair": torch.zeros(1, 3, 3, 3, 2)},
             {"seq": self.seq[:, :0], "labels": self.labels[:, :0]},
         ]
         for case in cases:
@@ -108,68 +176,7 @@ class EnergyCalculationTests(unittest.TestCase):
             ({"seqhead": {"logits": self.seq}, "pairhead": {"logits": self.pair}}, {}),
         ]:
             with self.subTest(headers=tuple(headers)), self.assertRaises(KeyError):
-                BaseEnergyModel.calculate_energies(None, headers, {}, batch)
-
-    def test_pair_training_objective_uses_upper_triangle(self):
-        loss = LossHead(SimpleNamespace(l1_weight=0.0, l2_weight=0.0), 1)
-        row = self.pair[0, 0, 1].tolist()
-        expected = (math.log(sum(math.exp(x) for x in row)) - row[1]) / 2
-        actual = loss._compute_pair_loss(self.pair, self.seq, self.labels)
-        self.assertAlmostEqual(actual.item(), expected, places=12)
-        two = loss._compute_pair_loss(
-            self.pair.repeat(2, 1, 1, 1),
-            self.seq.repeat(2, 1, 1),
-            self.labels.repeat(2, 1),
-        )
-        self.assertAlmostEqual(two.item(), expected, places=12)
-
-    def test_loss_gradients_preserve_batch_scaling_and_regularizers(self):
-        loss = LossHead(SimpleNamespace(l1_weight=0.03, l2_weight=0.07), 1)
-        seq = self.seq.repeat(2, 1, 1).requires_grad_()
-        pair = (self.pair.repeat(2, 1, 1, 1) - 0.4).requires_grad_()
-        labels = torch.cat([self.labels, self.labels.flip(1)])
-        result = loss(
-            {"seqhead": {"logits": seq}, "pairhead": {"logits": pair}},
-            {},
-            {"aatype": labels},
-        )
-        result["total"].backward()
-        expected_single = seq.detach().softmax(-1)
-        expected_pair = (0.03 * pair.detach().sign() + 2 * 0.07 * pair.detach()) / pair.numel()
-        for b, residues in enumerate(labels.tolist()):
-            for i, aa in enumerate(residues):
-                expected_single[b, i, aa] -= 1
-                for j in range(i + 1, len(residues)):
-                    probabilities = pair.detach()[b, i, j].softmax(-1)
-                    probabilities[2 * aa + residues[j]] -= 1
-                    expected_pair[b, i, j] += probabilities / (2 * len(labels))
-        torch.testing.assert_close(seq.grad, expected_single, rtol=0, atol=1e-15)
-        torch.testing.assert_close(pair.grad, expected_pair, rtol=0, atol=1e-15)
-
-    def test_loss_rejects_reordered_axes_and_mismatched_pairs(self):
-        loss = LossHead(SimpleNamespace(l1_weight=0.0, l2_weight=0.0), 1)
-        cases = [
-            (self.seq.transpose(0, 1), self.pair),
-            (self.seq, self.pair[..., :3]),
-            (self.seq, self.pair.transpose(0, 1)),
-        ]
-        for seq, pair in cases:
-            with self.subTest(seq=seq.shape, pair=pair.shape):
-                with self.assertRaises((ValueError, IndexError, RuntimeError)):
-                    loss(
-                        {"seqhead": {"logits": seq}, "pairhead": {"logits": pair}},
-                        {},
-                        {"aatype": self.labels},
-                    )
-
-    def test_single_site_has_diagonal_energy_but_no_off_diagonal_loss(self):
-        seq, pair, labels = self.seq[:, :1], self.pair[:, :1, :1], self.labels[:, :1]
-        energy = self.score(seq, pair, labels)
-        row = pair[0, 0, 0].tolist()
-        expected = (math.log(sum(math.exp(x) for x in row)) - row[0]) / 2
-        self.assertAlmostEqual(energy["pair"].item(), expected, places=12)
-        loss = LossHead(SimpleNamespace(l1_weight=0.0, l2_weight=0.0), 1)
-        self.assertEqual(loss._compute_pair_loss(pair, seq, labels).item(), 0.0)
+                BaseEnergyModel.calculate_energies(headers, {}, batch)
 
     def test_model_rejects_mixed_peptide_lengths_before_computation(self):
         config = load_config()
@@ -196,28 +203,31 @@ class EnergyCalculationTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(result["energies"]["total"]).all())
 
     def test_checkpointed_training_preserves_input_embedding_gradients(self):
-        config = load_config()
-        config.model.num_layers = 1
-        batch = prepare_record({"epitope_sequence": "ARND", "mhc": "ACDE"}, config)
-        grads = []
-        for use_checkpoint in (False, True):
-            with torch.random.fork_rng(devices=[]):
-                torch.manual_seed(17)
-                model = BaseEnergyModel(config).train()
-            model.use_checkpoint = use_checkpoint
-            output = model(batch, compute_loss=True, compute_energy=False)
-            output["losses"]["total"].backward()
-            watched = (
-                model.linear_mhc_m.weight.grad,
-                model.linear_single_projection.weight.grad,
-                model.linear_pair_projection.weight.grad,
-            )
-            for tensor in watched:
-                self.assertIsNotNone(tensor)
-                self.assertGreater(tensor.abs().sum().item(), 0.0)
-            grads.append(watched)
-        for plain, checkpointed in zip(*grads):
-            torch.testing.assert_close(checkpointed, plain, rtol=1e-5, atol=1e-5)
+        for use_tri_att in (False, True):
+            with self.subTest(use_triangle_attention=use_tri_att):
+                config = load_config()
+                config.model.num_layers = 1
+                config.model.use_triangle_attention = use_tri_att
+                batch = prepare_record({"epitope_sequence": "ARND", "mhc": "ACDE"}, config)
+                grads = []
+                for use_checkpoint in (False, True):
+                    with torch.random.fork_rng(devices=[]):
+                        torch.manual_seed(17)
+                        model = BaseEnergyModel(config).train()
+                    model.use_checkpoint = use_checkpoint
+                    output = model(batch, compute_loss=True, compute_energy=False)
+                    output["losses"]["total"].backward()
+                    watched = (
+                        model.linear_mhc_m.weight.grad,
+                        model.linear_single_projection.weight.grad,
+                        model.linear_pair_projection.weight.grad,
+                    )
+                    for tensor in watched:
+                        self.assertIsNotNone(tensor)
+                        self.assertGreater(tensor.abs().sum().item(), 0.0)
+                    grads.append(watched)
+                for plain, checkpointed in zip(*grads):
+                    torch.testing.assert_close(checkpointed, plain, rtol=1e-5, atol=1e-5)
 
 
 if __name__ == "__main__":

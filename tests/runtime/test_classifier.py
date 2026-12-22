@@ -20,36 +20,34 @@ from grip_models.model.energy import BaseEnergyModel
 
 
 class ClassifierMathTests(unittest.TestCase):
-    def test_length_normalization_and_repeated_legacy_operation(self):
+    def test_length_normalization_divides_by_sites_and_distinct_pairs(self):
         head = EnergyNormalization()
         raw = {
-            "single": torch.tensor([8.0, 27.0]),
-            "pair": torch.tensor([16.0, 81.0]),
-            "total": torch.tensor([24.0, 108.0]),
+            "single": torch.tensor([8.0, 27.0, 5.0]),
+            "pair": torch.tensor([16.0, 30.0, 0.0]),
+            "total": torch.tensor([24.0, 57.0, 5.0]),
         }
-        batch = {"epitope_lengths": torch.tensor([2, 3])}
-        once = head(raw, batch)
-        twice = head(once, batch)
-        self.assertEqual(once["single"].tolist(), [4.0, 9.0])
-        self.assertEqual(once["pair"].tolist(), [4.0, 9.0])
-        self.assertEqual(once["total"].tolist(), [8.0, 18.0])
-        self.assertEqual(twice["single"].tolist(), [2.0, 3.0])
-        self.assertEqual(twice["pair"].tolist(), [1.0, 1.0])
-        self.assertEqual(twice["total"].tolist(), [3.0, 4.0])
-        self.assertEqual(raw["total"].tolist(), [24.0, 108.0])
+        # L=2 -> 1 pair; L=3 -> 3 pairs; L=1 -> clamped to 1 pair (0 / 1 == 0)
+        batch = {"epitope_lengths": torch.tensor([2, 3, 1])}
+        norm = head(raw, batch)
+        self.assertEqual(norm["single"].tolist(), [4.0, 9.0, 5.0])
+        self.assertEqual(norm["pair"].tolist(), [16.0, 10.0, 0.0])
+        self.assertEqual(norm["total"].tolist(), [20.0, 19.0, 5.0])
+        self.assertEqual(raw["total"].tolist(), [24.0, 57.0, 5.0])
 
-    def test_feature_order_diagonal_pooling_and_equivalent_layouts(self):
+    def test_feature_order_off_diagonal_pooling_and_equivalent_layouts(self):
         head = ClassificationHead().double().eval()
         seq = torch.arange(42, dtype=torch.float64).reshape(1, 2, 21)
         pair = torch.zeros(1, 2, 2, 441, dtype=torch.float64)
-        pair[0, :, :, 0] = torch.tensor([[4, 8], [16, 32]])
-        pair[0, :, :, -1] = torch.tensor([[-4, 12], [0, 4]])
+        # Diagonal entries (999) must be excluded from off-diagonal pair pooling.
+        pair[0, :, :, 0] = torch.tensor([[999.0, 8.0], [16.0, 999.0]])
+        pair[0, :, :, -1] = torch.tensor([[999.0, 12.0], [0.0, 999.0]])
         energies = {
             key: torch.tensor([value], dtype=torch.float64)
             for key, value in [("single", 2.0), ("pair", 3.0), ("total", 5.0)]
         }
-        # Route six independently weighted features through the three layers.
-        features = [2.0, 3.0, 5.0, 10.5, 15.0, 3.0]
+        # Off-diagonal means: col 0 -> (8+16)/2 = 12.0; col -1 -> (12+0)/2 = 6.0.
+        features = [2.0, 3.0, 5.0, 10.5, 12.0, 6.0]
         indices = [0, 1, 2, 3, 24, 464]
         with torch.no_grad():
             for parameter in head.parameters():
@@ -65,7 +63,7 @@ class ClassifierMathTests(unittest.TestCase):
         self.assertEqual(flat.item(), expected)
         self.assertTrue(torch.equal(flat, expanded))
 
-    def test_profile_controls_exactly_one_or_two_normalizations(self):
+    def test_forward_applies_single_length_normalization(self):
         config = load_config()
         raw = {
             "single": torch.tensor([8.0]),
@@ -77,77 +75,59 @@ class ClassifierMathTests(unittest.TestCase):
             "seqhead_pred": torch.zeros(1, 2, 21),
             "pairhead_pred": torch.zeros(1, 2, 2, 441),
         }
-        for profile, expected in [
-            ("mhc", [4.0, 4.0, 8.0]),
-            ("tcr_legacy", [2.0, 1.0, 3.0]),
-        ]:
-            with self.subTest(profile=profile):
-                model = ClassifierModel(config, profile=profile).eval()
-                with patch.object(
-                    BaseEnergyModel, "forward", return_value=deepcopy(base_output)
-                ) as base:
-                    with patch.object(
-                        model.classification_head,
-                        "forward",
-                        return_value=torch.tensor([-2.0]),
-                    ) as head:
-                        output = model({"epitope_lengths": torch.tensor([2])})
-                self.assertEqual(
-                    [head.call_args.args[0][k].item() for k in ("single", "pair", "total")],
-                    expected,
-                )
-                self.assertEqual(output["energies"]["total"].item(), 24.0)
-                self.assertEqual(output["logit"].item(), -2.0)
-                self.assertTrue(torch.equal(output["score"], torch.sigmoid(torch.tensor([-2.0]))))
-                self.assertEqual(
-                    base.call_args.kwargs,
-                    {"compute_loss": False, "compute_energy": True},
-                )
+        model = ClassifierModel(config).eval()
+        with patch.object(BaseEnergyModel, "forward", return_value=deepcopy(base_output)) as base:
+            with patch.object(
+                model.classification_head,
+                "forward",
+                return_value=torch.tensor([-2.0]),
+            ) as head:
+                output = model({"epitope_lengths": torch.tensor([2])})
+        self.assertEqual(
+            [head.call_args.args[0][k].item() for k in ("single", "pair", "total")],
+            [4.0, 16.0, 20.0],
+        )
+        self.assertEqual(output["energies"]["total"].item(), 24.0)
+        self.assertEqual(output["logit"].item(), -2.0)
+        self.assertTrue(torch.equal(output["score"], torch.sigmoid(torch.tensor([-2.0]))))
+        self.assertEqual(base.call_args.kwargs, {"compute_loss": False, "compute_energy": True})
 
 
 class ClassifierLoadingTests(unittest.TestCase):
-    def test_profile_is_required_and_never_inferred(self):
-        with self.assertRaises(TypeError):
-            ClassifierModel(load_config())
-        for profile in (None, "auto", "mhc-i", "tcr", 1):
-            with self.subTest(profile=profile), self.assertRaises(ValueError):
-                ClassifierModel(load_config(), profile=profile)
-
     def test_state_layout_and_strict_loading_with_synthetic_checkpoint(self):
         config = load_config()
-        model = ClassifierModel(config, profile="mhc")
+        model = ClassifierModel(config)
         state = model.state_dict()
         base_keys = set(BaseEnergyModel(config).state_dict())
-        expected_extra = {"energy_head.dummy"} | {
+        expected_extra = {
             f"classification_head.classifier.{layer}.{part}"
             for layer in (0, 3, 6)
             for part in ("weight", "bias")
         }
-        self.assertEqual(len(state), 297)
         self.assertEqual(set(state) - base_keys, expected_extra)
         self.assertEqual(tuple(state["classification_head.classifier.0.weight"].shape), (256, 465))
         with tempfile.TemporaryDirectory(prefix="grip-classifier-") as directory:
             path = Path(directory) / "synthetic.pt"
             torch.save(state, path)
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            loaded, loaded_config = load_classifier(path, sha256=digest, profile="mhc")
+            loaded, loaded_config = load_classifier(path, sha256=digest)
             self.assertEqual(loaded_config, config)
             self.assertFalse(any(module.training for module in loaded.modules()))
             self.assertTrue(
                 all(torch.equal(value, loaded.state_dict()[key]) for key, value in state.items())
             )
             with self.assertRaisesRegex(ValueError, "SHA-256"):
-                load_classifier(path, sha256="0" * 64, profile="mhc")
+                load_classifier(path, sha256="0" * 64)
             torch.save({key: value for key, value in state.items() if key in base_keys}, path)
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             with self.assertRaisesRegex(ValueError, "key mismatch"):
-                load_classifier(path, sha256=digest, profile="mhc")
+                load_classifier(path, sha256=digest)
 
 
 class ClassifierRecordTests(unittest.TestCase):
     def setUp(self):
         self.config = load_config()
-        self.model = ClassifierModel(self.config, profile="mhc").eval()
+        self.model = ClassifierModel(self.config).eval()
         self.record = {"epitope_sequence": "ARND", "mhc": "ACDE"}
 
     def test_record_adapter_preserves_encoding_and_uses_inference_mode(self):

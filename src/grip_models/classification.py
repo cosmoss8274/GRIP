@@ -1,4 +1,4 @@
-"""GRIP classifier loading and sequence inference."""
+"""GRIP-CLA classifier loading and sequence binding inference."""
 
 from .checkpoints import load_weights
 from .inference import _evaluation_batch, _scalar_outputs, load_config
@@ -8,23 +8,22 @@ def load_classifier(
     checkpoint_path,
     *,
     sha256,
-    profile,
     config_path=None,
     state_dict_key=None,
     device="cpu",
 ):
-    """Load a classifier with the specified normalization profile in evaluation mode."""
+    """Load a verified GRIP-CLA checkpoint in evaluation mode."""
     from .model.classifier import ClassifierModel
 
     config = load_config(config_path)
-    model = ClassifierModel(config, profile=profile)
+    model = ClassifierModel(config)
     load_weights(model, checkpoint_path, sha256=sha256, state_dict_key=state_dict_key)
     model.to(device).eval()
     return model, config
 
 
 def classify_record(model, record, config):
-    """Return the logit and sigmoid score for one record."""
+    """Return the binding logit and sigmoid probability for one record."""
     import torch
 
     from .model.classifier import ClassifierModel

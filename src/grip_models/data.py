@@ -29,7 +29,7 @@ def create_hla_mapping(
         if len(header_parts) < 2:
             continue
         allele = header_parts[1]
-        if not allele.startswith(("A*", "B*", "C*")):
+        if not allele.startswith(("A*", "B*", "C*", "DRB1*", "DQA1*", "DQB1*", "DPA1*", "DPB1*")):
             continue
         allele_parts = allele.split(":")
         if len(allele_parts) < 2:
@@ -71,10 +71,7 @@ class SequenceDataset(Dataset):
         max_length = getattr(c, "max_length", 500)
         self.data = self._filter_by_length(self.data, max_length)
         self.batch_size = c.batch_size
-        self.n_channels_emb = c.n_channels_emb
         self.n_channels_seq = c.n_channels_seq
-        self.m = c.m
-        self.z = c.z
         self.labels = labels
         self.list_IDs = list_IDs
         self.dataFrameIn = dataFrameIn

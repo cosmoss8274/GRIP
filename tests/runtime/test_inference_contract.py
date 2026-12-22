@@ -95,7 +95,7 @@ class ConfigContractTests(unittest.TestCase):
 
     def test_nonfinite_numbers_are_rejected_including_overflow(self):
         for token in ("NaN", "Infinity", "-Infinity", "1e999", "-1e999"):
-            text = '{"loss": {"seq": {"weight": ' + token + "}}}"
+            text = '{"model": {"heads": {"losshead": {"l1_weight": ' + token + "}}}}"
             with self.subTest(token=token), self.assertRaisesRegex(ValueError, "finite"):
                 self.load_text(text)
 
@@ -103,13 +103,14 @@ class ConfigContractTests(unittest.TestCase):
         invalid = [
             {"unknown": 1},
             {"model": {"embeddings": {"seq_chanell": 128}}},
+            {"model": {"use_triangle_attention": 1}},
+            {"model": {"num_layers": 0}},
             {"data": {"batch_size": True}},
             {"data": {"batch_size": 1.0}},
             {"data": {"batch_size": "1"}},
-            {"loss": {"seq": {"weight": 1}}},
+            {"model": {"heads": {"losshead": {"l1_weight": 1}}}},
             {"model": {"heads": {"seqhead": {"enabled": 1}}}},
             {"data": []},
-            {"loss": {"seq": {"config": {"unrecognized": 1}}}},
         ]
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -235,7 +236,7 @@ class RecordContractTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 inference.prepare_record(VALID, config)
         config = deepcopy(self.config)
-        config.loss.seq.weight = math.inf
+        config.model.heads.losshead.l1_weight = math.inf
         with self.assertRaises(ValueError):
             inference.prepare_record(VALID, config)
 

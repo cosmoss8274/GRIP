@@ -20,6 +20,12 @@ _FIXED_VALUES = {
     ("model", "embeddings", "seq_info_dim"): 21,
     ("data", "n_channels_seq"): 21,
 }
+_POSITIVE_INT_FIELDS = {
+    ("data", "max_length"),
+    ("data", "batch_size"),
+    ("model", "num_layers"),
+    ("model", "embeddings", "max_relative_feature"),
+}
 _REFERENCE_MAX_LENGTH = 500
 
 
@@ -66,8 +72,6 @@ def _merge_known(default, supplied, path=(), *, complete=False):
     allowed = set(default)
     if path == ("data",):
         allowed.add("max_length")
-    if path == ("model",):
-        allowed.add("num_layers")
     unknown = set(supplied) - allowed
     if unknown:
         raise ValueError(f"Unknown configuration key at {label}: {sorted(map(str, unknown))}")
@@ -79,10 +83,7 @@ def _merge_known(default, supplied, path=(), *, complete=False):
     for key, value in supplied.items():
         field_path = path + (key,)
         field = ".".join(field_path)
-        if (path, key) in (
-            (("data",), "max_length"),
-            (("model",), "num_layers"),
-        ):
+        if field_path in _POSITIVE_INT_FIELDS:
             if type(value) is not int or value <= 0:
                 raise ValueError(f"{field} must be a positive integer")
             result[key] = value
@@ -120,7 +121,7 @@ def _validated_config(config):
 
 
 def load_config(config_path=None):
-    """Load JSON overrides for the default model depth (4) and other settings."""
+    """Load JSON overrides for model depth, triangle attention and other settings."""
     supplied = None
     if config_path is not None:
         with Path(config_path).open("r", encoding="utf-8") as stream:
@@ -223,7 +224,7 @@ def _scalar_outputs(outputs, names):
 
 
 def score_record(model, record, config):
-    """Return single-site, pairwise and total energies for one record."""
+    """Return single-site, pairwise and total Potts MRF energies for one record."""
     import torch
 
     batch = _evaluation_batch(model, record, config)

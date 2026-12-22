@@ -48,6 +48,20 @@ class ModelDepthTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             four.load_state_dict(sixteen.state_dict(), strict=True)
 
+    def test_optional_triangle_attention_executes_when_enabled(self):
+        config = load_config()
+        config.model.num_layers = 2
+        config.model.use_triangle_attention = True
+        model = BaseEnergyModel(config).eval()
+        for block in model.evmodel.evos:
+            self.assertIsNotNone(block.pair_triatt_start)
+            self.assertIsNotNone(block.pair_triatt_end)
+        batch = prepare_record({"epitope_sequence": "ARND", "mhc": "ACDE"}, config)
+        with torch.inference_mode():
+            output = model(batch, compute_loss=False)
+        for value in output["energies"].values():
+            self.assertTrue(torch.isfinite(value).all())
+
 
 if __name__ == "__main__":
     unittest.main()

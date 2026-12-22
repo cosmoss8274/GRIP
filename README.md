@@ -40,7 +40,7 @@ For the inverse model, install the [additional dependencies](docs/dependencies.m
 
 Use the [GRIP web server](https://zhanggroup.org/GRIP/) to rank peptides or run *de novo* peptide design online.
 
-The guides cover [sequence scoring](docs/usage.md), [classification](docs/models.md#classification) and [structure-based inverse modeling](docs/inverse.md). Both 4-layer (default) and 16-layer sequence energy checkpoints are supported via `model.num_layers`. Local inference requires a trained checkpoint verified by SHA-256 digest, which is not bundled in this repository.
+The guides cover [sequence scoring](docs/usage.md), [classification](docs/models.md#classification) and [structure-based inverse modeling](docs/inverse.md). Local inference requires a trained checkpoint verified by SHA-256 digest, which is not bundled in this repository.
 
 ## Citation
 
