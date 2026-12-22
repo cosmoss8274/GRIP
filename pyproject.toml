@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grip-models"
-version = "1.0.2.dev0"
+version = "1.0.0"
 description = "GRIP models for peptide–MHC–TCR interactions"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{name = "Chai Yi"}]
+authors = [{name = "Yi Chai"}]
 requires-python = ">=3.10"
 dependencies = [
   "torch>=2.13",

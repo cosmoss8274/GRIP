@@ -44,6 +44,9 @@ def create_hla_mapping(
         hla_mapping[standardized_allele.replace("HLA-", "")] = sequence
     if not hla_mapping:
         raise ValueError("No valid HLA sequences found in FASTA file")
+    cache_dir = os.path.dirname(mapping_cache_path)
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
     pd.DataFrame({"sequence": hla_mapping}).to_csv(mapping_cache_path)
     return hla_mapping
 
@@ -77,27 +80,24 @@ class SequenceDataset(Dataset):
         self.dataFrameIn = dataFrameIn
 
     def _filter_by_length(self, df, max_length):
-        """Filter sequences by maximum length."""
-        mhc_mask = df["mhc"].apply(lambda x: len(x) <= max_length if pd.notna(x) else True)
-        tcr_mask = df["cdr3_b"].apply(lambda x: len(x) <= max_length if pd.notna(x) else True)
-        epitope_mask = df["epitope_sequence"].apply(
-            lambda x: len(x) <= max_length if pd.notna(x) else True
-        )
-        combined_mask = mhc_mask & tcr_mask & epitope_mask
-        filtered_df = df[combined_mask]
-        return filtered_df
+        """Filter records whose sequence fields exceed ``max_length``."""
+        mask = pd.Series(True, index=df.index)
+        for column in ("epitope_sequence", "mhc", "l_v", "l_j", "h_v", "cdr3_b", "h_j"):
+            if column in df.columns:
+                mask &= df[column].apply(lambda x: len(x) <= max_length if pd.notna(x) else True)
+        return df[mask]
 
     def _preprocess_data(self, df):
         """Remove empty epitopes and strip sequence modification annotations."""
-        df = df[df["epitope_sequence"].notna()]
-        df = df[df["epitope_sequence"].str.len() > 0]
+        df = df[df["epitope_sequence"].notna()].copy()
+        df = df[df["epitope_sequence"].str.len() > 0].copy()
 
         def clean_epitope(seq):
             """Strip modification annotations from an epitope sequence."""
             if pd.isna(seq):
                 return seq
             base_seq = seq.split("+")[0].strip()
-            base_seq = re.sub("\\([^)]*\\)", "", base_seq)
+            base_seq = re.sub(r"\([^)]*\)", "", base_seq)
             valid_aas = set("ARNDCQEGHILKMFPSTWYV")
             base_seq = "".join(aa for aa in base_seq if aa in valid_aas)
             return base_seq

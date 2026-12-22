@@ -195,6 +195,30 @@ class EnergyCalculationTests(unittest.TestCase):
                 result = model(batch, compute_loss=False)
         self.assertTrue(torch.isfinite(result["energies"]["total"]).all())
 
+    def test_checkpointed_training_preserves_input_embedding_gradients(self):
+        config = load_config()
+        config.model.num_layers = 1
+        batch = prepare_record({"epitope_sequence": "ARND", "mhc": "ACDE"}, config)
+        grads = []
+        for use_checkpoint in (False, True):
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(17)
+                model = BaseEnergyModel(config).train()
+            model.use_checkpoint = use_checkpoint
+            output = model(batch, compute_loss=True, compute_energy=False)
+            output["losses"]["total"].backward()
+            watched = (
+                model.linear_mhc_m.weight.grad,
+                model.linear_single_projection.weight.grad,
+                model.linear_pair_projection.weight.grad,
+            )
+            for tensor in watched:
+                self.assertIsNotNone(tensor)
+                self.assertGreater(tensor.abs().sum().item(), 0.0)
+            grads.append(watched)
+        for plain, checkpointed in zip(*grads):
+            torch.testing.assert_close(checkpointed, plain, rtol=1e-5, atol=1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

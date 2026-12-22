@@ -47,19 +47,21 @@ class PairHead(nn.Module):
 
 
 class LossHead(nn.Module):
+    """Composite single-site and upper-triangle pairwise cross-entropy loss with coupling priors."""
+
     def __init__(self, config, num_in_channel):
         super().__init__()
         self.l1_weight = getattr(config, "l1_weight", 0.01)
         self.l2_weight = getattr(config, "l2_weight", 0.01)
 
     def _compute_single_loss(self, logits, labels):
-        """Compute single sequence conservation loss hi(xi|si)."""
+        """Compute summed single-site negative log-likelihood over peptide positions."""
         return F.cross_entropy(
             logits.reshape(-1, logits.shape[-1]), labels.reshape(-1), reduction="sum"
         )
 
     def _compute_pair_loss(self, pair_logits, seq_logits, labels, z_matrix=None):
-        """Upper-triangle pair cross-entropy and the trained regularizers."""
+        """Compute upper-triangle pairwise cross-entropy with L1/L2 coupling regularization."""
         batch_size, length = labels.shape
         n_classes = seq_logits.shape[-1]
         pair_mask = torch.triu(

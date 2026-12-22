@@ -2,7 +2,7 @@
 
 ## Sequence energy
 
-GRIP-Energy scores a peptide in the context of a specified MHC or TCR. See the [sequence scoring guide](usage.md) for the input format and Python interface.
+GRIP-Energy scores a peptide in the context of a specified MHC or TCR using a stack of Evoformer blocks (`model.num_layers = 4` by default; `16` for deep sequence-energy checkpoints). See the [sequence scoring guide](usage.md) for the input format and Python interface.
 
 ## Classification
 
@@ -19,8 +19,8 @@ def classification_score(record, checkpoint, digest, profile):
 
 | Profile | Checkpoint family |
 | --- | --- |
-| `mhc` | MHC class I or class II |
-| `tcr_legacy` | TCR |
+| `mhc` | MHC class I or class II (single length normalization) |
+| `tcr_legacy` | TCR (published TCR checkpoint normalization profile) |
 
 Higher scores indicate stronger support for the predicted interaction. Compare scores within the same task and receptor context.
 

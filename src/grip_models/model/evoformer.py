@@ -1,3 +1,5 @@
+"""Evoformer sequence-pair trunk for the GRIP energy network."""
+
 from torch import nn
 
 from . import msa, pair
@@ -5,6 +7,8 @@ from .primitives import Transition
 
 
 class EvoBlock(nn.Module):
+    """Single sequence-pair update block with row attention, outer product and triangle updates."""
+
     def __init__(self, m_dim, z_dim):
         super().__init__()
         self.msa_row = msa.MSARow(m_dim, z_dim)
@@ -25,6 +29,8 @@ class EvoBlock(nn.Module):
 
 
 class Evoformer(nn.Module):
+    """Stack of ``num_layers`` EvoBlock modules (e.g. 4 or 16 for published checkpoints)."""
+
     def __init__(self, m_dim, z_dim, num_layers=4):
         super().__init__()
         self.num_layers = num_layers

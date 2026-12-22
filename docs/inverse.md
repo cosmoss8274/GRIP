@@ -1,7 +1,8 @@
 # Inverse model
 
-The inverse model relates the geometry of a peptide–MHC–TCR complex to
-sequence preferences at each position in the peptide.
+GRIP's structure-conditioned inverse model is trained on peptide–MHC–TCR ternary
+complexes to predict single-residue and residue-pair sequence potentials across
+peptide positions given the three-dimensional complex geometry.
 
 ## Usage
 

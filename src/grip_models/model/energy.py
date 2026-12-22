@@ -5,12 +5,15 @@ import math
 import torch
 from torch import nn
 from torch.nn import functional as F
+from torch.utils.checkpoint import checkpoint
 
 from .evoformer import Evoformer
 from .heads import HeaderBuilder
 
 
 class BaseEnergyModel(nn.Module):
+    """Receptor-conditioned sequence energy model (supports configurable Evoformer depth)."""
+
     def __init__(self, config):
         super().__init__()
         self.use_checkpoint = True
@@ -34,6 +37,7 @@ class BaseEnergyModel(nn.Module):
         self.num_types = 7
         self.type_embedding = nn.Embedding(self.num_types, self.seq_channel)
         self.pair_type_embedding = nn.Embedding(self.num_types * self.num_types, self.pair_channel)
+        # Retained for strict state-dict compatibility with trained GRIP checkpoints.
         self.linear_mhc_z_i = nn.Linear(self.n_channels_seq, self.pair_channel)
         self.linear_mhc_z_j = nn.Linear(self.n_channels_seq, self.pair_channel)
         self.linear_mhc_m = nn.Linear(self.n_channels_seq, self.seq_channel)
@@ -52,11 +56,12 @@ class BaseEnergyModel(nn.Module):
         """Generate sinusoidal position encoding for sequences."""
         if len(positions.shape) == 1:
             positions = positions.unsqueeze(0)
+        dtype = self.linear_abs_pos.weight.dtype
         freq = torch.exp(
-            torch.arange(0, self.num_frequencies, device=positions.device)
+            torch.arange(0, self.num_frequencies, device=positions.device, dtype=dtype)
             * (-math.log(10000.0) / self.num_frequencies)
         )
-        pos = positions.unsqueeze(-1).float()
+        pos = positions.unsqueeze(-1).to(dtype=dtype)
         pos_freq = pos * freq.unsqueeze(0).unsqueeze(0)
         pos_enc = torch.cat([torch.sin(pos_freq), torch.cos(pos_freq)], dim=-1)
         if self.seq_channel % 2 == 1:
@@ -73,9 +78,9 @@ class BaseEnergyModel(nn.Module):
         d = d.unsqueeze(-1) - boundaries.view(1, 1, 1, -1)
         d = torch.abs(d)
         d = torch.argmin(d, dim=-1)
-        d = nn.functional.one_hot(d, num_classes=2 * self.relpos_k + 1).float()
-        d = d.to(ri.dtype)
-        d = d.float()
+        d = F.one_hot(d, num_classes=2 * self.relpos_k + 1).to(
+            dtype=self.linear_relpos.weight.dtype
+        )
         pos_emb = self.linear_relpos(d)
         return pos_emb
 
@@ -94,10 +99,10 @@ class BaseEnergyModel(nn.Module):
             return self.evmodel(s, p)
 
         if self.use_checkpoint and self.training:
-            return torch.utils.checkpoint.checkpoint(
+            return checkpoint(
                 evoformer_function,
-                single.detach(),
-                pair.detach(),
+                single,
+                pair,
                 preserve_rng_state=False,
                 use_reentrant=False,
             )
@@ -194,12 +199,13 @@ class BaseEnergyModel(nn.Module):
         cdr3_b_type = torch.full((batch_size, cdr3_b_len), 4, device=device)
         h_j_type = torch.full((batch_size, h_j_len), 5, device=device)
         epitope_type = torch.full((batch_size, epitope_len), 6, device=device)
-        mhc_single = torch.empty(batch_size, 0, self.seq_channel, device=device)
-        l_v_single = torch.empty(batch_size, 0, self.seq_channel, device=device)
-        l_j_single = torch.empty(batch_size, 0, self.seq_channel, device=device)
-        h_v_single = torch.empty(batch_size, 0, self.seq_channel, device=device)
-        cdr3_b_single = torch.empty(batch_size, 0, self.seq_channel, device=device)
-        h_j_single = torch.empty(batch_size, 0, self.seq_channel, device=device)
+        dtype = mhc_encoded.dtype
+        mhc_single = torch.empty(batch_size, 0, self.seq_channel, device=device, dtype=dtype)
+        l_v_single = torch.empty(batch_size, 0, self.seq_channel, device=device, dtype=dtype)
+        l_j_single = torch.empty(batch_size, 0, self.seq_channel, device=device, dtype=dtype)
+        h_v_single = torch.empty(batch_size, 0, self.seq_channel, device=device, dtype=dtype)
+        cdr3_b_single = torch.empty(batch_size, 0, self.seq_channel, device=device, dtype=dtype)
+        h_j_single = torch.empty(batch_size, 0, self.seq_channel, device=device, dtype=dtype)
         if mhc_len > 0:
             mhc_type_emb = self.type_embedding(mhc_type.long())
             mhc_pos_enc = self.get_sinusoidal_pos_encoding(batch["mhc_ri"])
@@ -249,7 +255,9 @@ class BaseEnergyModel(nn.Module):
                 epitope_single,
                 batch["epitope_ri"],
                 epitope_type,
-                torch.zeros(batch_size, epitope_len, self.n_channels_seq, device=device),
+                torch.zeros(
+                    batch_size, epitope_len, self.n_channels_seq, device=device, dtype=dtype
+                ),
             ),
         ]
         for length, single, ri, type_tensor, encoded in components:
@@ -264,7 +272,7 @@ class BaseEnergyModel(nn.Module):
         combined_encoded = torch.cat(combined_encodeds, dim=1)
         total_len = combined_single.shape[1]
         combined_pair = torch.zeros(
-            batch_size, total_len, total_len, self.pair_channel, device=device
+            batch_size, total_len, total_len, self.pair_channel, device=device, dtype=dtype
         )
         current_idx = 0
         for length, _, _, _, _ in components:
