@@ -39,9 +39,10 @@ class PublicApiTests(unittest.TestCase):
                 'SequenceDataset', 'TrainingDataGenerator', 'load_config',
                 'prepare_record', 'score_record', 'load_weights', 'load_pretrained',
                 'load_classifier', 'classify_record', 'load_inverse_model',
-                'inverse_logits']
+                'inverse_logits', 'REMCConfig', 'potts_energy', 'design_peptides']
             assert set(grip_models.__all__).issubset(dir(grip_models))
             assert 'grip_models.model.energy' not in sys.modules
+            assert 'grip_models.design' not in sys.modules
             assert callable(grip_models.load_pretrained)
             config = grip_models.load_config()
             assert config.model.embeddings.seq_channel == 128

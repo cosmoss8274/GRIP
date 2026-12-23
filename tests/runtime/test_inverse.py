@@ -13,6 +13,7 @@ import torch
 from torch import nn
 
 from grip_models import inverse
+from grip_models.model.heads import canonicalize_pair_couplings
 
 
 class TinyESM(nn.Module):
@@ -30,7 +31,8 @@ class TinyBackbone(nn.Module):
         self.impl = nn.Module()
         self.impl.seqformer = nn.Module()
         self.impl.seqformer.esm = SimpleNamespace(model=TinyESM(), repr_layer=33, device=None)
-        self.proj = nn.Linear(3, 21)
+        self.impl.seqformer.proj_cle_embed = nn.Linear(6, 384)
+        self.proj = nn.Linear(384, 21)
         self.pair = nn.Parameter(torch.arange(441, dtype=torch.float32))
         self.calls = 0
 
@@ -42,10 +44,15 @@ class TinyBackbone(nn.Module):
         # Model the upstream mutation of its top-level batch dictionary.
         batch["is_recycling"] = False
         batch["heads"] = {"from_previous_call": True}
-        logits = self.proj(batch["left_gt_calpha3_frame_positions"])
+        cle = torch.cat(
+            [batch["left_gt_calpha3_frame_positions"], batch["right_gt_calpha3_frame_positions"]],
+            dim=-1,
+        )
+        seq_act = self.impl.seqformer.proj_cle_embed(cle)
+        logits = self.proj(seq_act)
         pair = self.pair.expand(b, n, n, 441) + 0.0
         return {
-            "representations": {"seq": torch.zeros(b, n, 384)},
+            "representations": {"seq": seq_act},
             "heads": {"seqhead": {"logits": logits}, "pairhead": {"logits": pair}},
         }
 
@@ -101,35 +108,66 @@ class InverseTests(unittest.TestCase):
     def load(self, **kwargs):
         return inverse.load_inverse_model(self.backbone, self.path, sha256=self.digest, **kwargs)
 
-    def test_raw_outputs_full_axes_fresh_mapping_and_repeat(self):
+    def test_outputs_condition_on_chain_types_canonicalize_pairs_and_preserve_input(self):
         model = self.load()
         batch = features()
         before = copy.deepcopy(batch)
-        expected = self.backbone(dict(batch), compute_loss=True)
         output = inverse.inverse_logits(model, batch)
         repeated = inverse.inverse_logits(model, batch)
         self.assertFalse(model.training)
         self.assertFalse(self.backbone.impl.seqformer.esm.model.training)
         self.assertEqual(output["logits"].shape, (1, 4, 21))
         self.assertEqual(output["pair_logits"].shape, (1, 4, 4, 441))
-        for key, head in (("logits", "seqhead"), ("pair_logits", "pairhead")):
-            self.assertTrue(torch.equal(output[key], expected["heads"][head]["logits"]))
+
+        # Verify expected logits explicitly include chain_type_embedding added to proj_cle_embed.
+        with torch.no_grad():
+            cle = torch.cat(
+                [
+                    batch["left_gt_calpha3_frame_positions"],
+                    batch["right_gt_calpha3_frame_positions"],
+                ],
+                dim=-1,
+            )
+            expected_seq = self.backbone.impl.seqformer.proj_cle_embed(cle) + (
+                model.chain_type_embedding(batch["chain_types"].long())
+            )
+            expected_logits = self.backbone.proj(expected_seq)
+            expected_pair = canonicalize_pair_couplings(
+                self.backbone.pair.expand(1, 4, 4, 441), 21
+            ).reshape(1, 4, 4, 441)
+
+        torch.testing.assert_close(output["logits"], expected_logits)
+        torch.testing.assert_close(output["pair_logits"], expected_pair)
+        for key in ("logits", "pair_logits"):
             self.assertTrue(torch.equal(output[key], repeated[key]))
             self.assertFalse(output[key].requires_grad)
+
+        # Pair logits must be exactly symmetric with zero diagonal self-couplings.
+        pair_5d = output["pair_logits"].reshape(1, 4, 4, 21, 21)
+        torch.testing.assert_close(pair_5d, pair_5d.permute(0, 2, 1, 4, 3), rtol=0, atol=1e-6)
+        self.assertEqual(torch.diagonal(pair_5d, dim1=1, dim2=2).abs().max().item(), 0.0)
+
         self.assertTrue(torch.equal(output["peptide_mask"], batch["peptide_mask"]))
         self.assertEqual(set(batch), set(before))
         for key in before:
             if isinstance(before[key], torch.Tensor):
                 self.assertTrue(torch.equal(before[key], batch[key]), key)
+        self.assertEqual(len(self.backbone.impl.seqformer.proj_cle_embed._forward_hooks), 0)
 
-    def test_unused_chain_embedding_does_not_change_reference_logits(self):
+    def test_chain_type_embedding_conditions_predicted_logits(self):
         model = self.load()
         before = inverse.inverse_logits(model, features())
         with torch.no_grad():
-            model.chain_type_embedding.weight.fill_(123.0)
+            model.chain_type_embedding.weight.fill_(5.0)
         after = inverse.inverse_logits(model, features())
-        self.assertTrue(torch.equal(before["logits"], after["logits"]))
-        self.assertTrue(torch.equal(before["pair_logits"], after["pair_logits"]))
+        self.assertFalse(torch.allclose(before["logits"], after["logits"]))
+
+    def test_forward_hook_removed_when_backbone_fails(self):
+        model = self.load()
+        with mock.patch.object(self.backbone, "forward", side_effect=RuntimeError("boom")):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                inverse.inverse_logits(model, features())
+        self.assertEqual(len(self.backbone.impl.seqformer.proj_cle_embed._forward_hooks), 0)
 
     def test_complete_weights_required_without_prefix_or_missing_head_fallback(self):
         for missing in ("chain_type_embedding.weight", "carbondesign.pair"):
@@ -170,7 +208,7 @@ class InverseTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "ESM"):
             self.load()
 
-    def test_invalid_peptide_selection_or_recycled_state_rejected(self):
+    def test_invalid_features_and_chain_types_rejected(self):
         model = self.load()
         cases = []
         batch = features()
@@ -187,6 +225,15 @@ class InverseTests(unittest.TestCase):
         cases.append(batch)
         batch = features()
         batch["mask"][0, 3] = False
+        cases.append(batch)
+        batch = features()
+        batch["chain_types"] = torch.tensor([[0, 1, 2, 4]])
+        cases.append(batch)
+        batch = features()
+        batch["chain_types"] = torch.tensor([[-1, 1, 2, 3]])
+        cases.append(batch)
+        batch = features()
+        batch["chain_types"] = batch["chain_types"].float()
         cases.append(batch)
         for index, batch in enumerate(cases):
             with self.subTest(index=index), self.assertRaises(ValueError):

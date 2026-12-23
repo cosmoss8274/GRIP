@@ -24,3 +24,7 @@ Higher scores indicate stronger support for the predicted interaction. Compare s
 ## Inverse model
 
 The [inverse model](inverse.md) predicts residue and residue-pair potentials from a peptide–MHC–TCR complex structure.
+
+## *De novo* peptide design
+
+The [REMC design module](design.md) samples candidate peptides across the composite Potts MRF and optional physics-based energy landscape (Methods, Algorithm 2).

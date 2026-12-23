@@ -14,12 +14,18 @@ restypes_with_x = restypes + ["X"]
 restype_order_with_x = {restype: i for i, restype in enumerate(restypes_with_x)}
 
 
+_EXPRESSION_SUFFIXES = frozenset("NLSCAQ")
+
+
 def create_hla_mapping(
     hla_fasta_path="data/hla_prot.fasta", mapping_cache_path="data/hla_mapping.csv"
 ):
-    """Map HLA allele names to sequences from an IPD-IMGT/HLA FASTA file.
+    """Map HLA allele names to canonical full-length sequences from an IPD-IMGT/HLA FASTA file.
 
-    ``mapping_cache_path`` stores the mapping for subsequent calls."""
+    Skips null and expression-variant suffixes (N, L, S, C, A, Q) and keeps the
+    first canonical sequence per two-field allele, replacing it only if a strictly
+    longer canonical sequence is encountered. ``mapping_cache_path`` caches the
+    resulting table for subsequent calls."""
     if os.path.exists(mapping_cache_path):
         hla_mapping = pd.read_csv(mapping_cache_path, index_col=0).to_dict()["sequence"]
         return hla_mapping
@@ -31,14 +37,21 @@ def create_hla_mapping(
         allele = header_parts[1]
         if not allele.startswith(("A*", "B*", "C*", "DRB1*", "DQA1*", "DQB1*", "DPA1*", "DPB1*")):
             continue
+        if allele[-1] in _EXPRESSION_SUFFIXES:
+            continue
         allele_parts = allele.split(":")
         if len(allele_parts) < 2:
             continue
         main_type = allele_parts[0]
         subtype = allele_parts[1]
+        if not subtype.isdigit():
+            continue
         standardized_allele = f"HLA-{main_type}:{subtype}"
         sequence = str(record.seq)
         if not sequence or not all(aa in "ARNDCQEGHILKMFPSTWYV" for aa in sequence):
+            continue
+        existing = hla_mapping.get(standardized_allele)
+        if existing is not None and len(sequence) <= len(existing):
             continue
         hla_mapping[standardized_allele] = sequence
         hla_mapping[standardized_allele.replace("HLA-", "")] = sequence

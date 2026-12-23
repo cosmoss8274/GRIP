@@ -8,10 +8,12 @@ import torch
 from torch import nn
 
 from .checkpoints import load_weights
+from .model.heads import canonicalize_pair_couplings
 
 # Model configuration digest, independent of the local ESM path.
 _MODEL_CONFIG_SHA256 = "828a20bb2d6b56fcf4c8c78b748486fbb2e7b44f4ae4b93ad2beaf45c9f8725c"
 AMINO_ACIDS = "ARNDCQEGHILKMFPSTWYVX"
+NUM_CHAIN_TYPES = 4
 
 
 def _check_backbone(backbone):
@@ -31,7 +33,10 @@ def _check_backbone(backbone):
     for path in (esm_path, regression):
         if not path.is_file():
             raise FileNotFoundError(f"Required local ESM resource: {path}")
-    extractor = backbone.impl.seqformer.esm
+    seqformer = backbone.impl.seqformer
+    if not isinstance(getattr(seqformer, "proj_cle_embed", None), nn.Module):
+        raise TypeError("backbone.impl.seqformer must provide a proj_cle_embed module")
+    extractor = seqformer.esm
     if (
         extractor.repr_layer != 33
         or extractor.model.num_layers != 33
@@ -60,6 +65,13 @@ def _check_features(batch):
         raise ValueError("Each example must identify at least one peptide residue")
     if (peptide & ~mask).any():
         raise ValueError("peptide_mask selects a masked or padded residue")
+    chain_types = batch.get("chain_types")
+    if not isinstance(chain_types, torch.Tensor) or chain_types.shape != (b, n):
+        raise ValueError("chain_types must be an integer tensor matching the full seq residue axes")
+    if chain_types.dtype not in (torch.int32, torch.int64):
+        raise ValueError("chain_types must have int32 or int64 dtype")
+    if (chain_types < 0).any() or (chain_types >= NUM_CHAIN_TYPES).any():
+        raise ValueError(f"chain_types entries must lie in [0, {NUM_CHAIN_TYPES - 1}]")
     return b, n
 
 
@@ -67,7 +79,7 @@ class _InverseModel(nn.Module):
     def __init__(self, backbone, extractor):
         super().__init__()
         self.carbondesign = backbone
-        self.chain_type_embedding = nn.Embedding(4, 384)
+        self.chain_type_embedding = nn.Embedding(NUM_CHAIN_TYPES, 384)
         # The ESM extractor is managed separately from registered parameters.
         self._esm_extractor = extractor
 
@@ -79,19 +91,31 @@ class _InverseModel(nn.Module):
         self._esm_extractor.model.eval()
         self._esm_extractor.model.to(device)
         self._esm_extractor.device = device
-        # Isolate the recycling state from the caller's feature mapping.
-        output = self.carbondesign(batch=dict(features), compute_loss=True)
-        # The checkpoint includes this embedding; the prediction heads use
-        # the unmodified sequence representation.
-        _ = output["representations"]["seq"] + self.chain_type_embedding(features["chain_types"])
+        chain_emb = self.chain_type_embedding(features["chain_types"].to(device=device).long())
+
+        def _add_chain_types(_module, _inputs, node_embedding):
+            return node_embedding + chain_emb.to(dtype=node_embedding.dtype)
+
+        # Inject chain-type embeddings at the node input before the Seqformer blocks
+        # while isolating recycling state from the caller's feature mapping.
+        handle = self.carbondesign.impl.seqformer.proj_cle_embed.register_forward_hook(
+            _add_chain_types
+        )
+        try:
+            output = self.carbondesign(batch=dict(features), compute_loss=True)
+        finally:
+            handle.remove()
+
         logits = output["heads"]["seqhead"]["logits"]
-        pair_logits = output["heads"]["pairhead"]["logits"]
+        raw_pair_logits = output["heads"]["pairhead"]["logits"]
         for name, value, shape in (
             ("logits", logits, (b, n, 21)),
-            ("pair_logits", pair_logits, (b, n, n, 441)),
+            ("pair_logits", raw_pair_logits, (b, n, n, 441)),
         ):
             if tuple(value.shape) != shape or not torch.isfinite(value).all():
                 raise ValueError(f"Invalid {name}; expected finite values with shape {shape}")
+        couplings = canonicalize_pair_couplings(raw_pair_logits, len(AMINO_ACIDS))
+        pair_logits = couplings.reshape(b, n, n, len(AMINO_ACIDS) * len(AMINO_ACIDS))
         return {
             "logits": logits,
             "pair_logits": pair_logits,
@@ -116,7 +140,7 @@ def load_inverse_model(backbone, checkpoint, *, sha256, state_dict_key=None, dev
 
 @torch.no_grad()
 def inverse_logits(model, features):
-    """Predict residue and residue-pair logits from structure features.
+    """Predict residue and symmetric residue-pair logits from structure features.
 
     Returns ``logits`` [B, L, 21], ``pair_logits`` [B, L, L, 441] and
     ``peptide_mask`` [B, L], where L spans all input residues. Supply a fresh

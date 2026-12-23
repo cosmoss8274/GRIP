@@ -1,4 +1,4 @@
-"""GRIP energy, classification and inverse models."""
+"""GRIP energy, classification, inverse and de novo peptide design models."""
 
 from importlib import import_module
 
@@ -16,6 +16,9 @@ _EXPORTS = {
     "classify_record": (".classification", "classify_record"),
     "load_inverse_model": (".inverse", "load_inverse_model"),
     "inverse_logits": (".inverse", "inverse_logits"),
+    "REMCConfig": (".design", "REMCConfig"),
+    "potts_energy": (".design", "potts_energy"),
+    "design_peptides": (".design", "design_peptides"),
 }
 __all__ = list(_EXPORTS)
 

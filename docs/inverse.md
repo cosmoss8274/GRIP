@@ -39,7 +39,10 @@ Use the following tensors on the model's device, where `B` is batch size and
 | `rigidgroups_gt_frames` | rotations `[B, L, 8, 3, 3]`, translations `[B, L, 8, 3]` | float32 |
 
 The feature pipeline sets `chain_id` to zero and encodes `chain_types` as
-0 (MHC), 1 (TCR α), 2 (TCR β) and 3 (peptide). Preserve its atom ordering and masks.
+0 (MHC), 1 (TCR α), 2 (TCR β) and 3 (peptide). Preserve its atom ordering and
+masks. The inverse model adds learned chain-type embeddings to the residue node
+embeddings prior to the Seqformer blocks and returns symmetrized pairwise
+couplings with zero self-couplings.
 
 Use `peptide_mask` to identify peptide positions within the complex. The
 amino acid order is `ARNDCQEGHILKMFPSTWYVX`.

@@ -23,6 +23,7 @@ GRIP-Energy learns a receptor-conditioned energy landscape over peptide sequence
 | [GRIP-Energy](src/grip_models/model/energy.py) | Score peptides and assess the effects of amino acid substitutions. |
 | [GRIP-CLA](src/grip_models/model/classifier.py) | Rank peptides by predicted MHC binding or TCR recognition. |
 | [Inverse model](src/grip_models/inverse.py) | Assess the structural compatibility of peptide sequences with a given MHC–TCR complex. |
+| [REMC design](src/grip_models/design.py) | Design peptides *de novo* by two-stage energy-guided replica-exchange Monte Carlo sampling. |
 
 ## Installation
 
@@ -38,9 +39,9 @@ For the inverse model, install the [additional dependencies](docs/dependencies.m
 
 ## Usage
 
-Use the [GRIP web server](https://zhanggroup.org/GRIP/) to rank peptides or run *de novo* peptide design online.
+Use the [GRIP web server](https://zhanggroup.org/GRIP/) to run peptide–MHC binding prediction online.
 
-The guides cover [sequence scoring](docs/usage.md), [classification](docs/models.md#classification) and [structure-based inverse modeling](docs/inverse.md). Local inference requires a trained checkpoint verified by SHA-256 digest, which is not bundled in this repository.
+The guides cover [sequence scoring](docs/usage.md), [classification](docs/models.md#classification), [structure-based inverse modeling](docs/inverse.md) and [*de novo* peptide design](docs/design.md). Pretrained model checkpoints and their SHA-256 digests will be publicly released upon publication; local inference loads a verified checkpoint via `load_weights`.
 
 ## Citation
 
